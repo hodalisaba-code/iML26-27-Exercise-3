@@ -7,6 +7,9 @@
   sample it memorizes the training noise (the "overfitting on noise features" example of the slides).
 - :func:`candidate_models`: the pool of tree ensembles from which Task 2 selects the equally good models.
   All are tree ensembles, so SHAP is computed with the same exact estimator (TreeSHAP) for every model.
+- :func:`boosting_variants`: the pool of the Task 2 follow-up. Near-best boosting models (depth 5, 500 trees,
+  the best configuration of the first pool on cpu_activity and miami_housing) that differ in feature
+  subsampling, learning rate and seed, so they can split weight between correlated features differently.
 """
 
 from __future__ import annotations
@@ -65,5 +68,30 @@ def candidate_models(seed: int) -> dict[str, BaseEstimator]:
             for leaf in (5, 10):
                 models[f"{name}_mf{max_features}_l{leaf}_s{seed}"] = cls(
                     n_estimators=100, max_features=max_features, min_samples_leaf=leaf, random_state=seed
+                )
+    return models
+
+
+def boosting_variants(seed: int) -> dict[str, BaseEstimator]:
+    """Pool of 18 near-best boosting models for the Task 2 follow-up, keyed by ``gbm_mf<f>_lr<lr>_s<seed>``.
+
+    Feature subsampling ``max_features`` in (0.5, 0.75, 1.0) x learning rate in (0.05, 0.1) x 3 seeds.
+
+    :param seed: Base seed; the three models of a setting use ``10 * seed + (0, 1, 2)``.
+    :return: Mapping from name to unfitted model.
+    :rtype: dict[str, BaseEstimator]
+    """
+    models: dict[str, BaseEstimator] = {}
+    for max_features in (0.5, 0.75, 1.0):
+        for lr in (0.05, 0.1):
+            for k in range(3):
+                s = 10 * seed + k
+                models[f"gbm_mf{max_features}_lr{lr}_s{s}"] = GradientBoostingRegressor(
+                    max_depth=5,
+                    n_estimators=500,
+                    learning_rate=lr,
+                    subsample=0.7,
+                    max_features=max_features,
+                    random_state=s,
                 )
     return models

@@ -38,19 +38,22 @@ def _mse(values: pd.Series) -> tuple[float, float]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--results", type=Path, default=Path("results"))
+    parser.add_argument("--prefix", default="rashomon", help="rashomon or rashomon_boost (follow-up)")
     args = parser.parse_args()
-    agreement = pd.read_csv(args.results / "rashomon_agreement.csv")
-    models = pd.read_csv(args.results / "rashomon_models.csv")
+    agreement = pd.read_csv(args.results / f"{args.prefix}_agreement.csv")
+    models = pd.read_csv(args.results / f"{args.prefix}_models.csv")
     pd.set_option("display.width", 200)
 
     sets = models[models.in_set].groupby(["dataset", "split"]).size().groupby("dataset").agg(["mean", "min", "max"])
     print("Equally good models per split:\n", sets, "\n")
-    print("Fallback runs (fewer than 3 within 1 SE):", int(models.groupby(["dataset", "split"]).fallback.first().sum()))
+    print(
+        "Fallback runs (fewer than 3 equally good):", int(models.groupby(["dataset", "split"]).fallback.first().sum())
+    )
     table = agreement.groupby(["dataset", "method"])[["tau", "top3", "tau_self"]].agg(["mean", "sem"]).round(3)
     print("\nAgreement across equally good models (mean, SE over splits):\n", table, "\n")
 
     g = gaps(agreement)
-    g.to_csv(args.results / "rashomon_gaps.csv", index=False)
+    g.to_csv(args.results / f"{args.prefix}_gaps.csv", index=False)
     stats = {name: _mse(df.gap) for name, df in g.groupby("dataset")}
     for name, (m, s) in stats.items():
         print(f"gap {name}: {m:+.3f} (SE {s:.3f}, z = {m / s if s > 0 else float('nan'):+.1f})")

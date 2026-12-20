@@ -135,6 +135,24 @@ stand in for the removed one. Hence, with gap = mean(tau_CFI, tau_LOCO) - mean(t
 
 The hypothesis is tested regardless of the outcome; a refuted hypothesis is reported as refuted.
 
+### Follow-up (specified after the pre-registered run, before running it)
+
+The pre-registered run exposed a design flaw. On cpu_activity and miami_housing (large n, strong signal) the
+one-SE band of the best model is narrow: in 6 of 10 runs fewer than 3 models qualified, and the fallback took the
+3 best, which were all boosting models and 6 to 16 % worse than the best. These sets are neither equally good nor
+diverse, so they cannot test the mechanism behind the hypothesis. The pre-registered result stands as reported;
+this follow-up repairs the set and repeats the test:
+
+- Pool: 18 near-best boosting models (depth 5, 500 trees, the best configuration of the first pool on both
+  strong-signal datasets), varying feature subsampling (`max_features` 0.5, 0.75, 1.0), learning rate (0.05, 0.1)
+  and seed (3). Feature subsampling directly changes how weight is split between correlated features.
+- Equally good: validation MSE within 2 % of the best, at most the 8 best (LOCO cost), at least 3 (flagged).
+- Same splits, methods, metrics, noise floor, and the same H1 / H2 with the same 3 SE rule. abalone is again
+  exploratory.
+
+Run with `uv run python scripts/run_rashomon.py --splits 5 --jobs 15 --pool boosting --tol 0.02`, summarize with
+`uv run python scripts/summarize_rashomon.py --prefix rashomon_boost`.
+
 ## Results
 
 To be added after the runs.
