@@ -24,3 +24,9 @@ data/*
 # Experiment results (scripts/run_cases.py, scripts/run_rashomon.py)
 results/*
 !results/.gitkeep
+
+# LaTeX build output
+presentation/build/
+# Slide sources and old drafts stay local; only presentation.pdf is tracked
+presentation/*
+!presentation/presentation.pdf

@@ -46,6 +46,7 @@ Datasets are downloaded from OpenML on the first run and cached in `data/`. Resu
 | `scripts/` | Experiment runners and the scripts that apply the pre-registered criteria |
 | `tests/test_methods.py` | Each method reproduces its slide toy example |
 | `tests/test_smoke.py` | Both pipelines run end to end on a small synthetic dataset |
+| `presentation/presentation.pdf` | Slides |
 
 ## Datasets
 
