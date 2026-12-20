@@ -75,13 +75,14 @@ def _noise_shares(imp: pd.DataFrame) -> pd.DataFrame:
 
 
 def _bar_figure(series: dict, ylabel: str, title: str, path: Path, ref: float | None = None) -> None:
-    fig, ax = plt.subplots(figsize=(7, 3.6))
+    fig, ax = plt.subplots(figsize=(6.2, 4.0))
     _grouped(ax, DATASETS, series, ylabel)
     if ref is not None:
         ax.axhline(ref, color=INK2, lw=1, ls="--")
         ax.text(2.45, ref, f"criterion {ref:g}", color=INK2, va="bottom", ha="right", fontsize=8)
-    ax.set_title(title, loc="left", fontsize=10)
-    ax.legend(loc="upper left", bbox_to_anchor=(1, 1))
+    rows = (len(series) + 1) // 2
+    ax.set_title(title, loc="left", fontsize=10, pad=8 + 15 * rows)
+    ax.legend(loc="lower left", bbox_to_anchor=(0, 1.0), ncol=2, fontsize=9, borderaxespad=0.3)
     fig.savefig(path, dpi=200, bbox_inches="tight")
     plt.close(fig)
 
@@ -130,7 +131,7 @@ def fig_pimp(pimp: pd.DataFrame, out: Path) -> None:
     """C2: PIMP p-values of the noise columns (uniform if the test is calibrated)."""
     noise = pimp[pimp.feature.str.startswith("noise_")]
     m = pimp.groupby(["dataset", "split"]).size().iloc[0]
-    fig, ax = plt.subplots(figsize=(7, 3.2))
+    fig, ax = plt.subplots(figsize=(6.2, 4.0))
     ax.hist(noise.p, bins=np.linspace(0, 1, 21), color=SERIES[0], edgecolor="white", linewidth=2)
     for thr in (0.05, 0.05 / m):
         ax.axvline(thr, color=INK2, lw=1, ls="--")
