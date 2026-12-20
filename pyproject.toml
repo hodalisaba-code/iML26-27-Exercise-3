@@ -1,0 +1,35 @@
+[build-system]
+requires      = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name            = "iml-feature-importance"
+version         = "0.1.0"
+description     = "iML 26/27 Exercise 3: fooling loss-based feature importance and testing its stability across equally good models"
+readme          = "README.md"
+requires-python = ">=3.10,<3.14"
+dependencies = [
+    "numpy>=1.26",
+    "pandas>=2.0",
+    "scikit-learn>=1.4",
+    "scipy>=1.11",
+    "joblib>=1.3",
+    "matplotlib>=3.8",
+    "shap>=0.46",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.5",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["iml_feature_importance"]
+
+[tool.ruff]
+target-version = "py310"
+line-length    = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
