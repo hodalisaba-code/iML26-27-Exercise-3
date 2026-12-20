@@ -17,9 +17,12 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
+from iml_feature_importance.stats import corrected_se  # noqa: E402
+
 SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600"]  # fixed categorical order
 INK, INK2, GRID, AXIS = "#191919", "#666666", "#e7e7e7", "#c2c2c2"
 DATASETS = ["abalone", "cpu_activity", "miami_housing"]
+T1, T2 = 0.3 / 0.7, 0.2 / 0.6  # n_test / n_train of the Task 1 and Task 2 splits
 
 plt.rcParams.update(
     {
@@ -53,46 +56,74 @@ def _grouped(ax, groups: list[str], series: dict[str, tuple[np.ndarray, np.ndarr
     ax.axhline(0, color=AXIS, lw=1)
 
 
-def _mean_se(df: pd.DataFrame, col: str) -> tuple[np.ndarray, np.ndarray]:
-    g = df.groupby("dataset")[col].agg(["mean", "sem"]).reindex(DATASETS)
-    return g["mean"].to_numpy(), g["sem"].fillna(0).to_numpy()
+def _mean_se(df: pd.DataFrame, col: str, test_train: float) -> tuple[np.ndarray, np.ndarray]:
+    """Mean over splits and the overlap-corrected standard error (Nadeau and Bengio 2003)."""
+    g = df.groupby("dataset")[col].agg(["mean", ("cse", lambda v: corrected_se(v, test_train))]).reindex(DATASETS)
+    return g["mean"].to_numpy(), g["cse"].fillna(0).to_numpy()
 
 
-def fig_noise(runs: pd.DataFrame, imp: pd.DataFrame, out: Path) -> None:
-    """C1 + C5: share of total importance that the overfit model's noise columns receive."""
-    shares = []
-    for (name, split), df in imp[imp.model == "overfit"].groupby(["dataset", "split"]):
+def _noise_shares(imp: pd.DataFrame) -> pd.DataFrame:
+    """Per run: share of total importance (negatives clipped to 0) that falls on the 10 noise columns."""
+    rows = []
+    for (name, split), df in imp.groupby(["dataset", "split"]):
         row = {"dataset": name, "split": split}
-        for data, method in (("train", "PFI"), ("test", "PFI"), ("test", "SHAP")):
-            v = df[(df.data == data) & (df.method == method)].set_index("feature").importance.clip(lower=0)
-            row[f"{method} on {data} data"] = v[v.index.str.startswith("noise_")].sum() / v.sum()
-        shares.append(row)
-    shares = pd.DataFrame(shares)
+        for (model, data, method), g in df.groupby(["model", "data", "method"]):
+            v = g.set_index("feature").importance.clip(lower=0)
+            row[f"{model}_{data}_{method}"] = v[v.index.str.startswith("noise_")].sum() / v.sum()
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def _bar_figure(series: dict, ylabel: str, title: str, path: Path, ref: float | None = None) -> None:
     fig, ax = plt.subplots(figsize=(7, 3.6))
-    cols = ["PFI on train data", "PFI on test data", "SHAP on test data"]
-    _grouped(ax, DATASETS, {c: _mean_se(shares, c) for c in cols}, "share of importance on 10 noise columns")
-    ax.set_title("Overfit model: pure-noise columns look important on train data and to SHAP", loc="left", fontsize=10)
+    _grouped(ax, DATASETS, series, ylabel)
+    if ref is not None:
+        ax.axhline(ref, color=INK2, lw=1, ls="--")
+        ax.text(2.45, ref, f"criterion {ref:g}", color=INK2, va="bottom", ha="right", fontsize=8)
+    ax.set_title(title, loc="left", fontsize=10)
     ax.legend(loc="upper left", bbox_to_anchor=(1, 1))
-    fig.savefig(out / "fig_c1_c5_noise.png", dpi=200, bbox_inches="tight")
+    fig.savefig(path, dpi=200, bbox_inches="tight")
     plt.close(fig)
 
 
-def fig_redundant(runs: pd.DataFrame, out: Path) -> None:
-    """C3 + C4: CFI and LOCO relative to PFI for the top feature and its near-duplicate."""
-    fig, ax = plt.subplots(figsize=(7, 3.6))
-    cols = {
-        "CFI / PFI, top feature": "c3_ratio_top",
-        "CFI / PFI, duplicate": "c3_ratio_dup",
-        "LOCO / PFI, top feature": "c4_ratio_top",
-        "LOCO / PFI, duplicate": "c4_ratio_dup",
+def fig_task1(runs: pd.DataFrame, imp: pd.DataFrame, out: Path) -> None:
+    """One figure per Task 1 case (C1, C3, C4, C5); C2 is :func:`fig_pimp`."""
+    sh = _noise_shares(imp)
+    ms = lambda df, c: _mean_se(df, c, T1)  # noqa: E731
+    _bar_figure(
+        {"PFI on the 300 training rows": ms(sh, "overfit_train_PFI"), "PFI on test data": ms(sh, "overfit_test_PFI")},
+        "share of PFI on 10 noise columns",
+        "C1: the overfit model's noise columns look important on training data only",
+        out / "fig_c1_pfi.png",
+    )
+    _bar_figure(
+        {"SHAP on test data": ms(sh, "overfit_test_SHAP"), "PFI on test data": ms(sh, "overfit_test_PFI")},
+        "share of importance on 10 noise columns",
+        "C5: SHAP credits noise the overfit model uses; loss-based PFI does not",
+        out / "fig_c5_shap.png",
+        ref=0.10,
+    )
+    _bar_figure(
+        {"CFI / PFI, top feature": ms(runs, "c3_ratio_top"), "CFI / PFI, duplicate": ms(runs, "c3_ratio_dup")},
+        "CFI relative to PFI",
+        "C3: CFI of the top feature and its near-duplicate, relative to PFI",
+        out / "fig_c3_cfi.png",
+        ref=0.10,
+    )
+    loco = {
+        "LOCO / PFI, top (1 seed)": ms(runs, "c4_ratio_top"),
+        "LOCO / PFI, duplicate (1 seed)": ms(runs, "c4_ratio_dup"),
     }
-    _grouped(ax, DATASETS, {k: _mean_se(runs, v) for k, v in cols.items()}, "importance relative to PFI")
-    ax.axhline(0.1, color=INK2, lw=1, ls="--")
-    ax.text(2.45, 0.1, "criterion 0.1", color=INK2, va="bottom", ha="right", fontsize=8)
-    ax.set_title("Tuned model relies on the top feature, yet CFI and LOCO call it unimportant", loc="left", fontsize=10)
-    ax.legend(loc="upper left", bbox_to_anchor=(1, 1))
-    fig.savefig(out / "fig_c3_c4_redundant.png", dpi=200, bbox_inches="tight")
-    plt.close(fig)
+    if "c4b_ratio_top" in runs:
+        loco["LOCO / PFI, top (3 seeds)"] = ms(runs, "c4b_ratio_top")
+        loco["LOCO / PFI, duplicate (3 seeds)"] = ms(runs, "c4b_ratio_dup")
+    _bar_figure(
+        loco,
+        "LOCO relative to PFI",
+        "C4: LOCO of the top feature and its near-duplicate, relative to PFI",
+        out / "fig_c4_loco.png",
+        ref=0.10,
+    )
 
 
 def fig_pimp(pimp: pd.DataFrame, out: Path) -> None:
@@ -101,9 +132,9 @@ def fig_pimp(pimp: pd.DataFrame, out: Path) -> None:
     m = pimp.groupby(["dataset", "split"]).size().iloc[0]
     fig, ax = plt.subplots(figsize=(7, 3.2))
     ax.hist(noise.p, bins=np.linspace(0, 1, 21), color=SERIES[0], edgecolor="white", linewidth=2)
-    for thr, label in ((0.05, "0.05"), (0.05 / m, f"Bonferroni 0.05/{m}")):
+    for thr in (0.05, 0.05 / m):
         ax.axvline(thr, color=INK2, lw=1, ls="--")
-        ax.text(thr + 0.01, ax.get_ylim()[1] * 0.9, label, color=INK2, fontsize=8)
+    ax.text(0.62, ax.get_ylim()[1] * 0.9, f"dashed: 0.05 and Bonferroni 0.05/{m}", color=INK2, fontsize=8)
     ax.set_xlabel("PIMP p-value of a pure-noise column")
     ax.set_ylabel("count")
     ax.set_title(f"PIMP on {len(noise)} noise columns (15 runs x 10)", loc="left", fontsize=10)
@@ -115,11 +146,11 @@ def fig_rashomon(agreement: pd.DataFrame, out: Path, stem: str, title: str) -> N
     """Task 2: agreement across equally good models per method; markers show the noise floor."""
     methods = ["PFI", "SHAP", "CFI", "LOCO"]
     fig, ax = plt.subplots(figsize=(7, 3.6))
-    series = {m: _mean_se(agreement[agreement.method == m], "tau") for m in methods}
+    series = {m: _mean_se(agreement[agreement.method == m], "tau", T2) for m in methods}
     _grouped(ax, DATASETS, series, "Kendall tau between equally good models")
     width = 0.8 / len(methods)
     for i, m in enumerate(methods):
-        self_tau, _ = _mean_se(agreement[agreement.method == m], "tau_self")
+        self_tau, _ = _mean_se(agreement[agreement.method == m], "tau_self", T2)
         pos = np.arange(len(DATASETS)) - 0.4 + width * (i + 0.5)
         ax.scatter(
             pos,
@@ -145,8 +176,7 @@ def main() -> None:
     r = args.results
     if (r / "cases_runs.csv").exists():
         runs = pd.read_csv(r / "cases_runs.csv")
-        fig_noise(runs, pd.read_csv(r / "cases_importance.csv"), r)
-        fig_redundant(runs, r)
+        fig_task1(runs, pd.read_csv(r / "cases_importance.csv"), r)
         fig_pimp(pd.read_csv(r / "cases_pimp.csv"), r)
     if (r / "rashomon_agreement.csv").exists():
         title = "Pre-registered: 18 mixed tree ensembles, equally good = within 1 SE"

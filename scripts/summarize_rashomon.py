@@ -5,6 +5,9 @@ prediction methods:
 
     gap = mean(tau_CFI, tau_LOCO) - mean(tau_PFI, tau_SHAP)
 
+Standard errors over splits use the corrected resampled variance (Nadeau and Bengio 2003), because the 5 splits
+overlap (added after the pre-registration; the naive SE is printed too).
+
 - H1 (dependence): on cpu_activity, gap > 0 by at least 3 standard errors (over splits).
 - H2 (control): gap(cpu_activity) - gap(miami_housing) > 0 by at least 3 standard errors.
 - abalone (weak signal) is exploratory: reported, no pre-registered direction.
@@ -22,7 +25,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from iml_feature_importance.stats import corrected_se
+
 Z = 3.0
+TEST_TRAIN = 0.2 / 0.6
 
 
 def gaps(agreement: pd.DataFrame) -> pd.DataFrame:
@@ -32,7 +38,11 @@ def gaps(agreement: pd.DataFrame) -> pd.DataFrame:
 
 
 def _mse(values: pd.Series) -> tuple[float, float]:
-    return float(values.mean()), float(values.std(ddof=1) / np.sqrt(len(values)))
+    return float(values.mean()), corrected_se(values, TEST_TRAIN)
+
+
+def _naive_se(values: pd.Series) -> float:
+    return float(values.std(ddof=1) / np.sqrt(len(values)))
 
 
 def main() -> None:
@@ -49,14 +59,16 @@ def main() -> None:
     print(
         "Fallback runs (fewer than 3 equally good):", int(models.groupby(["dataset", "split"]).fallback.first().sum())
     )
-    table = agreement.groupby(["dataset", "method"])[["tau", "top3", "tau_self"]].agg(["mean", "sem"]).round(3)
-    print("\nAgreement across equally good models (mean, SE over splits):\n", table, "\n")
+    cse = ("cse", lambda v: corrected_se(v, TEST_TRAIN))
+    table = agreement.groupby(["dataset", "method"])[["tau", "top3", "tau_self"]].agg(["mean", cse]).round(3)
+    print("\nAgreement across equally good models (mean, corrected SE over splits):\n", table, "\n")
 
     g = gaps(agreement)
     g.to_csv(args.results / f"{args.prefix}_gaps.csv", index=False)
     stats = {name: _mse(df.gap) for name, df in g.groupby("dataset")}
     for name, (m, s) in stats.items():
-        print(f"gap {name}: {m:+.3f} (SE {s:.3f}, z = {m / s if s > 0 else float('nan'):+.1f})")
+        naive = _naive_se(g[g.dataset == name].gap)
+        print(f"gap {name}: {m:+.3f} (corrected SE {s:.3f}, z = {m / s:+.1f}; naive SE {naive:.3f})")
     if "cpu_activity" in stats:
         m, s = stats["cpu_activity"]
         print(f"\nH1 gap(cpu_activity) > 0 by >= {Z} SE: {'supported' if m > Z * s else 'not supported'}")

@@ -59,14 +59,18 @@ def per_run(imp: pd.DataFrame) -> pd.DataFrame:
         row["tuned_shap_noise_share"] = _share(_get(df, "tuned", "test", "SHAP").importance)
         # C3 / C4: tuned model relies on the top feature (PFI significant), but CFI / LOCO is about 0.
         relies = pfi.loc[top, "importance"] > Z * pfi.loc[top, "se"]
-        for key, method in (("c3", "CFI"), ("c4", "LOCO")):
+        pairs = [("c3", "CFI"), ("c4", "LOCO")]
+        if (df.method == "LOCO3").any():  # 3-seed LOCO (run_loco_seeds.py), added after the pre-registration
+            pairs.append(("c4b", "LOCO3"))
+        for key, method in pairs:
             other = _get(df, "tuned", "test", method)
             for feat, tag in ((top, "top"), (dup, "dup")):
                 row[f"{key}_ratio_{tag}"] = other.loc[feat, "importance"] / pfi.loc[feat, "importance"]
             row[f"{key}_fooled"] = bool(relies and row[f"{key}_ratio_top"] < RATIO and row[f"{key}_ratio_dup"] < RATIO)
         # C4 secondary: refit noise, noise columns with LOCO significantly different from 0.
-        loco_noise = _noise(_get(df, "tuned", "test", "LOCO"))
-        row["c4_noise_loco_nonzero"] = int((loco_noise.importance.abs() > Z * loco_noise.se).sum())
+        for key, method in pairs[1:]:
+            loco_noise = _noise(_get(df, "tuned", "test", method))
+            row[f"{key}_noise_loco_nonzero"] = int((loco_noise.importance.abs() > Z * loco_noise.se).sum())
         rows.append(row)
     return pd.DataFrame(rows)
 
@@ -94,9 +98,12 @@ def main() -> None:
     parser.add_argument("--results", type=Path, default=Path("results"))
     args = parser.parse_args()
     imp = pd.read_csv(args.results / "cases_importance.csv")
+    if (args.results / "cases_loco3.csv").exists():
+        loco3 = pd.read_csv(args.results / "cases_loco3.csv").rename(columns={"loco": "importance"})
+        imp = pd.concat([imp, loco3.assign(model="tuned", data="test", method="LOCO3").drop(columns="loco_slide")])
     runs = per_run(imp)
     runs.to_csv(args.results / "cases_runs.csv", index=False)
-    fooled = runs.groupby("dataset")[["c1_fooled", "c3_fooled", "c4_fooled", "c5_fooled"]].sum()
+    fooled = runs.groupby("dataset")[[c for c in runs.columns if c.endswith("_fooled")]].sum()
     pd.set_option("display.width", 200)
     print("Splits (of", runs.split.nunique(), ") in which each claim is fooled:\n", fooled, "\n")
     print(runs.groupby("dataset").mean(numeric_only=True).drop(columns="split").round(3).T, "\n")
